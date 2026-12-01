@@ -29,7 +29,7 @@ from ffmpeg_controller import FFmpegController
 from game import GameData
 from project import load_game_file
 from video_export import VideoExport
-from video_generator import VideoGenerator
+from video_generator import SET_CARD_SECONDS, VideoGenerator
 from video_progress import VideoProgress
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,8 @@ class BatchVideoDialog(QDialog):
         self.remove_button = QPushButton("Remove Selected")
         self.folder_button = QPushButton("Choose Output Folder…")
         self.overwrite_box = QCheckBox("Overwrite existing outputs")
+        self.set_card_box = QCheckBox("Include Final Set Card")
+        self.description_box = QCheckBox("Write Summary Files")
         self.folder_label = QLabel("Output folder: select a JSON file to begin")
         self.folder_label.setWordWrap(True)
         self.quality_label = QLabel()
@@ -124,6 +126,8 @@ class BatchVideoDialog(QDialog):
         selection.addWidget(self.folder_label, 1, 0, 1, 2)
         selection.addWidget(self.encoder_label, 1, 2, alignment=Qt.AlignmentFlag.AlignTop)
         selection.addWidget(self.quality_label, 1, 3, alignment=Qt.AlignmentFlag.AlignTop)
+        selection.addWidget(self.set_card_box, 2, 0, 1, 2)
+        selection.addWidget(self.description_box, 2, 2, 1, 2)
         actions = QHBoxLayout()
         actions.addStretch()
         for widget in (self.start_button, self.cancel_button, self.close_button):
@@ -269,7 +273,7 @@ class BatchVideoDialog(QDialog):
 
     def update_controls(self):
         for widget in (self.add_button, self.remove_button, self.folder_button, self.overwrite_box,
-                       self.close_button):
+                       self.set_card_box, self.description_box, self.close_button):
             widget.setEnabled(not self.running)
         can_start = any(job.status in ("Ready", "Failed", "Cancelled") for job in self.jobs)
         self.start_button.setEnabled(not self.running and can_start)
@@ -297,6 +301,8 @@ class BatchVideoDialog(QDialog):
         self.bitrate_mbps = self.parent().export_bitrate_mbps()
         self.update_export_labels()
         self.allow_overwrite = self.overwrite_box.isChecked()
+        self.include_set_card = self.set_card_box.isChecked()
+        self.write_description = self.description_box.isChecked()
         self.pending = iter(pending)
         self.running = True
         self.cancelled = False
@@ -413,6 +419,7 @@ class BatchVideoDialog(QDialog):
             command = self.export.prepare(
                 VideoGenerator(job.game), round(duration * 1000), self.quality,
                 nvidia_codec=self.nvidia_codec, bitrate_mbps=self.bitrate_mbps,
+                include_set_card=self.include_set_card, write_description=self.write_description,
             )
         except (OSError, ValueError, OverflowError) as error:
             self.complete_job("Failed", str(error))
@@ -420,7 +427,7 @@ class BatchVideoDialog(QDialog):
 
         job.status = "Generating"
         self.show_row(self.active_row)
-        self.duration_seconds = duration
+        self.duration_seconds = duration + (SET_CARD_SECONDS if self.include_set_card else 0)
         self.progress_bar.setFormat("Generating video: 0%")
         self.progress.start()
         if not self.ffmpeg.start(command, program=self.ffmpeg_program):
@@ -440,13 +447,13 @@ class BatchVideoDialog(QDialog):
             self.complete_job("Failed", self.ffmpeg.error_output.strip() or f"FFmpeg exited with code {exit_code}.")
         else:
             try:
-                self.export.publish(overwrite=self.allow_overwrite)
+                summary_warning = self.export.publish(overwrite=self.allow_overwrite)
             except FileExistsError:
                 self.complete_job("Skipped", "Output appeared during processing.")
             except OSError as error:
                 self.complete_job("Failed", str(error))
             else:
-                self.complete_job("Completed")
+                self.complete_job("Completed", summary_warning)
 
     def complete_job(self, status, detail=""):
         job = self.jobs[self.active_row]

@@ -11,6 +11,9 @@ def describe_export_settings(quality, *, nvidia_codec=None, bitrate_mbps=None):
     return f"NVIDIA {codec} ({nvidia_codec}_nvenc), {rate}"
 
 
+SET_CARD_SECONDS = 6
+
+
 class VideoGenerator:
     # Builds the scoreboard timeline and FFmpeg overlay filter.
 
@@ -73,13 +76,7 @@ class VideoGenerator:
         sets_b = self.game_data.team_b_sets_won
         set_number = sets_a + sets_b + 1
 
-        font_option = ""
-        windows_directory = os.environ.get("SystemRoot")
-        if os.name == "nt" and windows_directory:
-            font_file = Path(windows_directory) / "Fonts" / "segoeui.ttf"
-            if font_file.is_file():
-                font_path = self.escape_ffmpeg_text(font_file.as_posix())
-                font_option = f"fontfile='{font_path}':"
+        font_option = self.font_option()
 
         for i, period in enumerate(timeline):
             text = (
@@ -114,6 +111,71 @@ class VideoGenerator:
 
         return ",".join(filters)
 
+    def font_option(self):
+        windows_directory = os.environ.get("SystemRoot")
+        if os.name == "nt" and windows_directory:
+            font_file = Path(windows_directory) / "Fonts" / "segoeui.ttf"
+            if font_file.is_file():
+                font_path = self.escape_ffmpeg_text(font_file.as_posix())
+                return f"fontfile='{font_path}':"
+        return ""
+
+    def append_set_card(self, score_filter, summary):
+        a, b = summary.final_score
+        font = self.font_option()
+        teal = "0x60e2ca"
+        blue = "0x9dbbff"
+        filters = ["drawbox=color=0x102033:t=fill"]
+
+        def label(text, y, size, color="white", x="(w-text_w)/2"):
+            escaped = self.escape_ffmpeg_text(" ".join(text.splitlines()))
+            filters.append(
+                f"drawtext=text='{escaped}':expansion=none:{font}"
+                f"fontcolor={color}:fontsize='min(h*{size},w*{size}/2)':x={x}:y=h*{y}"
+            )
+
+        def line(x, y, width, height, color):
+            filters.append(
+                f"drawbox=x=iw*{x:.7f}:y=ih*{y:.7f}:"
+                f"w='max(2,iw*{width:.7f})':h='max(2,ih*{height:.7f})':color={color}:t=fill"
+            )
+
+        label(f"FINAL  /  SET {summary.number}", .08, .055)
+        label(f"{summary.team_a[:22]}  {a}  -  {b}  {summary.team_b[:22]}", .19, .075)
+        label(f"{summary.team_a[:32]} leads", .35, .04, teal)
+        label(f"{summary.team_b[:32]} leads", .76, .04, blue)
+        line(.12, .58, .76, .003, "0x7690aa")
+
+        largest = max(1, *(abs(a - b) for _, (a, b) in summary.scores))
+        for index, (time, (left, right)) in enumerate(summary.scores):
+            end = (
+                summary.scores[index + 1][0]
+                if index + 1 < len(summary.scores)
+                else summary.duration_ms
+            )
+            diff = left - right
+            x = .12 + .76 * time / summary.duration_ms
+            y = .58 - .145 * diff / largest
+            width = .76 * (end - time) / summary.duration_ms
+            color = teal if diff > 0 else blue if diff < 0 else "white"
+            line(x, y, width, .005, color)
+            if index:
+                old_left, old_right = summary.scores[index - 1][1]
+                old_y = .58 - .145 * (old_left - old_right) / largest
+                line(x, min(y, old_y), .002, abs(y - old_y), color)
+
+        label("0:00", .85, .035, x="w*0.12")
+        label(summary.format_time(summary.duration_ms), .85, .035, x="w*0.88-text_w")
+        # Render the card once and repeat that frame after the scored footage.
+        card = ",".join(filters)
+        return (
+            "[0:v:0]split[match][still];"
+            f"[match]{score_filter},setpts=PTS-STARTPTS[scored];"
+            f"[still]trim=end_frame=1,setpts=PTS-STARTPTS,{card},"
+            f"tpad=stop_mode=clone:stop_duration={SET_CARD_SECONDS}[card];"
+            "[scored][card]concat=n=2:v=1:a=0"
+        )
+
     def build_ffmpeg_command(
         self,
         output_file,
@@ -122,6 +184,7 @@ class VideoGenerator:
         *,
         nvidia_codec=None,
         bitrate_mbps=None,
+        include_set_card=False,
     ):
         if nvidia_codec:
             # Leave decoded frames in system memory for the drawtext filter.
@@ -148,7 +211,7 @@ class VideoGenerator:
             *decoder_args,
             "-i",
             self.game_data.video_file,
-            "-/filter:v",
+            "-/filter_complex" if include_set_card else "-/filter:v",
             str(filter_file),
             "-pix_fmt",
             "yuv420p",

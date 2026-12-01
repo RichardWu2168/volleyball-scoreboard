@@ -202,6 +202,8 @@ class MainWindow(QMainWindow):
         self.video_quality_combo.addItem("Smaller File (CRF 28)", 28)
 
         self.video_quality_combo.setCurrentIndex(self.video_quality_combo.findData(18))
+        self.set_card_box = QCheckBox("Include Final Set Card")
+        self.description_box = QCheckBox("Write Summary Files")
         self.target_bitrate_box = QCheckBox("Target Bitrate")
         self.target_bitrate_box.setToolTip("Use an average video bitrate target instead of CQ.")
         self.target_bitrate_spin = QSpinBox()
@@ -407,6 +409,10 @@ class MainWindow(QMainWindow):
         bitrate_layout.addWidget(self.target_bitrate_box, 1)
         bitrate_layout.addWidget(self.target_bitrate_spin, 2)
         right_layout.addLayout(bitrate_layout)
+        summary_layout = QHBoxLayout()
+        summary_layout.addWidget(self.set_card_box)
+        summary_layout.addWidget(self.description_box)
+        right_layout.addLayout(summary_layout)
 
         # Create a horizontal layout for video generation controls.
         video_generation_layout = QHBoxLayout()
@@ -1031,6 +1037,8 @@ class MainWindow(QMainWindow):
             self.video_quality_combo.currentData(),
             nvidia_codec=self.video_encoder_combo.currentData(),
             bitrate_mbps=self.export_bitrate_mbps(),
+            include_set_card=self.set_card_box.isChecked(),
+            write_description=self.description_box.isChecked(),
         )
 
         # Show an error if video generation could not be started.
@@ -1132,9 +1140,10 @@ class MainWindow(QMainWindow):
         cancelled = self.video_generation_controller.generation_cancelled
         succeeded = exit_code == 0 and exit_status == QProcess.ExitStatus.NormalExit
         error_details = self.ffmpeg_controller.error_output
+        summary_warning = ""
         if succeeded and not cancelled:
             try:
-                self.video_generation_controller.publish_output()
+                summary_warning = self.video_generation_controller.publish_output()
             except OSError as error:
                 succeeded = False
                 error_details = f"Could not save the generated video:\n{error}"
@@ -1180,6 +1189,7 @@ class MainWindow(QMainWindow):
                 "Video Generated",
                 f"The video was generated successfully.\n\n"
                 f"Elapsed time: {elapsed_text}"
+                + (f"\n\n{summary_warning}" if summary_warning else "")
             )
         else:
             logger.error(

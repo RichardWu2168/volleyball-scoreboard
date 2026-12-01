@@ -1,4 +1,6 @@
 import logging
+
+from video_generator import SET_CARD_SECONDS
 from video_export import VideoExport
 
 logger = logging.getLogger(__name__)
@@ -33,7 +35,10 @@ class VideoGenerationController:
         self.video_duration_seconds = 0
         self.generation_cancelled = False
 
-    def start(self, output_file, quality, *, nvidia_codec=None, bitrate_mbps=None):
+    def start(
+        self, output_file, quality, *, nvidia_codec=None, bitrate_mbps=None,
+        include_set_card=False, write_description=False,
+    ):
         logger.info(
             "Starting video generation. Output: %s, encoder: %s, quality: %s",
             output_file,
@@ -62,13 +67,16 @@ class VideoGenerationController:
             command = self.export.prepare(
                 self.video_generator, duration_ms, quality,
                 nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps,
+                include_set_card=include_set_card, write_description=write_description,
             )
         except (OSError, ValueError) as error:
             self.cleanup()
             return False, f"Could not prepare the export: {error}"
 
         # Reset the generation state.
-        self.video_duration_seconds = video_duration_seconds
+        self.video_duration_seconds = video_duration_seconds + (
+            SET_CARD_SECONDS if include_set_card else 0
+        )
         self.generation_cancelled = False
 
         # Reset the progress tracking state.
@@ -106,7 +114,7 @@ class VideoGenerationController:
         return True, None
 
     def publish_output(self):
-        self.export.publish(overwrite=True)
+        return self.export.publish(overwrite=True)
 
     def cleanup(self):
         if self.export is not None:

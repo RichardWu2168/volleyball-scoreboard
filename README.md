@@ -124,6 +124,8 @@ Select **Export Encoder** and **Video Quality** before generation. The default i
 
 Choose an output path different from the source video. The app writes the new video to the chosen path after generation succeeds. Cancelling an export preserves any existing file at the destination.
 
+Enable **Include Final Set Card** to append a six-second card with the final set score and a chart of which team led over time. Enable **Write Summary Files** to save a plain-text description and a separate summary JSON beside the MP4. The summary JSON includes the timestamped checkpoints in the lead_chart_text field. Both options are also available in the batch window. Existing summary files are kept, so move them out of the output folder before regenerating them.
+
 ### 6. Batch Generate Videos
 
 Use **Batch Generate Videos** to export several saved games unattended. The batch uses the encoder and the quality preset or bitrate target selected in the main window when you start it. The batch window shows the active setting as **Video Quality** or **Target Bitrate**.
