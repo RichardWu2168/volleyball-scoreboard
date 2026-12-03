@@ -4,7 +4,7 @@ A Windows desktop application for adding an accurate score timeline to recorded 
 
 ## Run on Windows
 
-Version 1.3.0 is a source-code release. Follow [Run from Source](#run-from-source) to set up Python and launch the application. Video exports require FFmpeg on your Windows PATH. See [Installing FFmpeg on Windows](#installing-ffmpeg-on-windows).
+Version 1.4.0 is a source-code release. Follow [Run from Source](#run-from-source) to set up Python and launch the application. Video exports require FFmpeg on your Windows PATH. See [Installing FFmpeg on Windows](#installing-ffmpeg-on-windows).
 
 ## Problem
 
@@ -441,9 +441,9 @@ AI and automatic score recognition are not part of Version 1.
 
 ## Status
 
-**Version 1.3.0**
+**Version 1.4.0**
 
-Version 1.3.0 adds unattended batch exports and NVIDIA GPU encoding with H.264 or H.265. Batch exports show elapsed time and let you retry failed or cancelled jobs.
+Version 1.4.0 can trim timeouts and interruptions recorded by Volley Keeper, add five-second break cards and a final set card with a lead chart, and write summary files for YouTube. Batch exports have editable encoder and quality settings, and the main window can open the log folder.
 
 ### Current Features
 
