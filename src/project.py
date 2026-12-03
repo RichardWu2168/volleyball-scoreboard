@@ -1,4 +1,11 @@
 import json
+from pathlib import Path
+
+
+def resolve_video_file(project_file, video_file):
+    if not video_file:
+        return ""
+    return str(Path(project_file).absolute().parent / video_file)
 
 def save_game_file(file_path, game_data):
     # Save game data to a JSON file.
@@ -12,6 +19,9 @@ def save_game_file(file_path, game_data):
         "starting_score_b": game_data.starting_score_b,
         "events": game_data.events,
     }
+
+    if game_data.breaks:
+        saved_data["breaks"] = game_data.breaks
 
     validate_game_data(saved_data)
 

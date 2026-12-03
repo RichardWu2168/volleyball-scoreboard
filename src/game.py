@@ -9,6 +9,7 @@ class GameData:
         starting_score_a=0,
         starting_score_b=0,
         events=None,
+        breaks=None,
     ):
         self.video_file = video_file
         self.team_a_name = team_a_name
@@ -18,3 +19,4 @@ class GameData:
         self.starting_score_a = starting_score_a
         self.starting_score_b = starting_score_b
         self.events = events if events is not None else []
+        self.breaks = breaks if breaks is not None else []

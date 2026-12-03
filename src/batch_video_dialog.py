@@ -1,3 +1,4 @@
+import json
 import logging
 import math
 import os
@@ -27,9 +28,9 @@ from PySide6.QtWidgets import (
 
 from ffmpeg_controller import FFmpegController
 from game import GameData
-from project import load_game_file
+from project import load_game_file, resolve_video_file
 from video_export import VideoExport
-from video_generator import SET_CARD_SECONDS, VideoGenerator
+from video_generator import VideoGenerator
 from video_progress import VideoProgress
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,8 @@ class BatchVideoDialog(QDialog):
         self.overwrite_box = QCheckBox("Overwrite existing outputs")
         self.set_card_box = QCheckBox("Include Final Set Card")
         self.description_box = QCheckBox("Write Summary Files")
+        self.trim_breaks_box = QCheckBox("Trim Breaks")
+        self.break_cards_box = QCheckBox("Show Break Cards")
         self.folder_label = QLabel("Output folder: select a JSON file to begin")
         self.folder_label.setWordWrap(True)
         self.quality_label = QLabel()
@@ -126,8 +129,10 @@ class BatchVideoDialog(QDialog):
         selection.addWidget(self.folder_label, 1, 0, 1, 2)
         selection.addWidget(self.encoder_label, 1, 2, alignment=Qt.AlignmentFlag.AlignTop)
         selection.addWidget(self.quality_label, 1, 3, alignment=Qt.AlignmentFlag.AlignTop)
-        selection.addWidget(self.set_card_box, 2, 0, 1, 2)
-        selection.addWidget(self.description_box, 2, 2, 1, 2)
+        selection.addWidget(self.set_card_box, 2, 0)
+        selection.addWidget(self.description_box, 2, 1)
+        selection.addWidget(self.trim_breaks_box, 2, 2)
+        selection.addWidget(self.break_cards_box, 2, 3)
         actions = QHBoxLayout()
         actions.addStretch()
         for widget in (self.start_button, self.cancel_button, self.close_button):
@@ -144,6 +149,7 @@ class BatchVideoDialog(QDialog):
         self.remove_button.clicked.connect(self.remove_projects)
         self.folder_button.clicked.connect(self.choose_folder)
         self.overwrite_box.toggled.connect(self.preview)
+        self.trim_breaks_box.toggled.connect(self.update_break_options)
         self.start_button.clicked.connect(self.start_batch)
         self.cancel_button.clicked.connect(self.cancel_batch)
         self.close_button.clicked.connect(self.reject)
@@ -211,8 +217,8 @@ class BatchVideoDialog(QDialog):
                 data = load_game_file(job.project)
                 if not data["video_file"]:
                     raise ValueError("No source video is recorded in the project.")
-                source = job.project.parent / data["video_file"]
-                data["video_file"] = str(source.absolute())
+                data["video_file"] = resolve_video_file(job.project, data["video_file"])
+                source = Path(data["video_file"])
                 job.game = GameData(**{
                     key: data[key] for key in vars(GameData()) if key in data
                 })
@@ -256,6 +262,10 @@ class BatchVideoDialog(QDialog):
         job = self.jobs[row]
         source = Path(job.game.video_file) if job.game is not None else None
         status_text = job.status
+        if job.status == "Ready" and self.trim_breaks_box.isChecked() and job.game:
+            intervals = job.game.breaks
+            if isinstance(intervals, list) and intervals:
+                status_text += f" ({len(intervals)} break marker(s))"
         if job.elapsed_seconds is not None:
             minutes, seconds = divmod(job.elapsed_seconds, 60)
             status_text = f"{status_text} ({minutes:02d}:{seconds:02d})"
@@ -271,10 +281,25 @@ class BatchVideoDialog(QDialog):
             self.table.setItem(row, column, item)
         self.table.resizeRowToContents(row)
 
+    def copy_export_options(self):
+        if self.running:
+            return
+        main_window = self.parent()
+        self.set_card_box.setChecked(main_window.set_card_box.isChecked())
+        self.description_box.setChecked(main_window.description_box.isChecked())
+        self.break_cards_box.setChecked(main_window.break_cards_box.isChecked())
+        self.trim_breaks_box.setChecked(main_window.trim_breaks_box.isChecked())
+
+    def update_break_options(self):
+        for row in range(len(self.jobs)):
+            self.show_row(row)
+        self.update_controls()
+
     def update_controls(self):
         for widget in (self.add_button, self.remove_button, self.folder_button, self.overwrite_box,
-                       self.set_card_box, self.description_box, self.close_button):
+                       self.set_card_box, self.description_box, self.trim_breaks_box, self.close_button):
             widget.setEnabled(not self.running)
+        self.break_cards_box.setEnabled(not self.running and self.trim_breaks_box.isChecked())
         can_start = any(job.status in ("Ready", "Failed", "Cancelled") for job in self.jobs)
         self.start_button.setEnabled(not self.running and can_start)
         self.cancel_button.setEnabled(self.running and not self.cancelled)
@@ -303,6 +328,8 @@ class BatchVideoDialog(QDialog):
         self.allow_overwrite = self.overwrite_box.isChecked()
         self.include_set_card = self.set_card_box.isChecked()
         self.write_description = self.description_box.isChecked()
+        self.trim_breaks = self.trim_breaks_box.isChecked()
+        self.show_break_cards = self.break_cards_box.isChecked()
         self.pending = iter(pending)
         self.running = True
         self.cancelled = False
@@ -340,9 +367,9 @@ class BatchVideoDialog(QDialog):
         self.probe_timer.start(30_000)
         if use_ffprobe:
             self.probe.start(self.ffprobe_program, [
-                "-v", "error", "-select_streams", "V:0",
-                "-show_entries", "stream=codec_type:format=duration",
-                "-of", "default=noprint_wrappers=1", source,
+                "-v", "error",
+                "-show_entries", "stream=codec_type:stream_disposition=attached_pic:format=duration",
+                "-of", "json", source,
             ])
         else:
             # Read the input metadata without encoding or writing a video.
@@ -388,30 +415,34 @@ class BatchVideoDialog(QDialog):
                 self.complete_job("Failed", detail or "FFmpeg could not open the source video.")
             return
 
-        duration = self.read_probe_duration(stderr)
+        duration, has_audio = self.read_probe_metadata(stderr)
         if not math.isfinite(duration) or duration <= 0:
             self.complete_job("Failed", "No video stream with an available duration.")
             return
 
-        self.start_export(duration)
+        self.start_export(duration, has_audio)
 
-    def read_probe_duration(self, stderr):
+    def read_probe_metadata(self, stderr):
         if self.probing_with_ffprobe:
             output = bytes(self.probe.readAllStandardOutput()).decode("utf-8", errors="replace")
-            metadata = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
-            if metadata.get("codec_type") == "video":
-                try:
-                    return float(metadata["duration"])
-                except (KeyError, ValueError):
-                    pass
+            try:
+                metadata = json.loads(output)
+                streams = metadata.get("streams", [])
+                if any(stream["codec_type"] == "video" and not stream.get("disposition", {}).get("attached_pic")
+                       for stream in streams):
+                    has_audio = any(stream["codec_type"] == "audio" for stream in streams)
+                    return float(metadata["format"]["duration"]), has_audio
+            except (KeyError, ValueError, TypeError):
+                pass
         else:
             match = re.search(r"^\s*Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", stderr, re.MULTILINE)
             if match:
                 hours, minutes, seconds = match.groups()
-                return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-        return 0
+                has_audio = bool(re.search(r"^\s+Stream #0:.*: Audio:", stderr, re.MULTILINE))
+                return int(hours) * 3600 + int(minutes) * 60 + float(seconds), has_audio
+        return 0, False
 
-    def start_export(self, duration):
+    def start_export(self, duration, has_audio):
 
         job = self.jobs[self.active_row]
         try:
@@ -420,14 +451,17 @@ class BatchVideoDialog(QDialog):
                 VideoGenerator(job.game), round(duration * 1000), self.quality,
                 nvidia_codec=self.nvidia_codec, bitrate_mbps=self.bitrate_mbps,
                 include_set_card=self.include_set_card, write_description=self.write_description,
+                trim_breaks=self.trim_breaks, show_break_cards=self.show_break_cards,
+                has_audio=has_audio,
             )
         except (OSError, ValueError, OverflowError) as error:
             self.complete_job("Failed", str(error))
             return
 
         job.status = "Generating"
+        job.detail = self.export.break_report
         self.show_row(self.active_row)
-        self.duration_seconds = duration + (SET_CARD_SECONDS if self.include_set_card else 0)
+        self.duration_seconds = self.export.duration_seconds
         self.progress_bar.setFormat("Generating video: 0%")
         self.progress.start()
         if not self.ffmpeg.start(command, program=self.ffmpeg_program):

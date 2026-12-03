@@ -3,7 +3,7 @@ import sys
 import json
 import logging
 
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QDesktopServices, QIcon
 from PySide6.QtCore import QUrl, Qt, QProcess
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -27,11 +27,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app_logging import setup_logging
+from app_logging import get_log_directory, setup_logging
 from batch_video_dialog import BatchVideoDialog
 from ffmpeg_controller import FFmpegController
 from game import GameData
-from project import load_game_file, save_game_file
+from project import load_game_file, resolve_video_file, save_game_file
 from scoreboard import Scoreboard
 from video_controller import VideoController
 from video_generation_controller import VideoGenerationController
@@ -152,6 +152,7 @@ class MainWindow(QMainWindow):
         self.undo_button = QPushButton("Undo Last Score")
         self.delete_button = QPushButton("Delete Selected Event")
         self.edit_event_time_button = QPushButton("Edit Event Time")
+        self.open_log_folder_button = QPushButton("Open Log Folder")
         self.exit_button = QPushButton("Exit")
         self.initialize_button = QPushButton("Start Game")
         self.new_game_button = QPushButton("New Game")
@@ -204,6 +205,10 @@ class MainWindow(QMainWindow):
         self.video_quality_combo.setCurrentIndex(self.video_quality_combo.findData(18))
         self.set_card_box = QCheckBox("Include Final Set Card")
         self.description_box = QCheckBox("Write Summary Files")
+        self.trim_breaks_box = QCheckBox("Trim Breaks")
+        self.break_cards_box = QCheckBox("Show Break Cards")
+        self.break_cards_box.setEnabled(False)
+        self.trim_breaks_box.toggled.connect(self.break_cards_box.setEnabled)
         self.target_bitrate_box = QCheckBox("Target Bitrate")
         self.target_bitrate_box.setToolTip("Use an average video bitrate target instead of CQ.")
         self.target_bitrate_spin = QSpinBox()
@@ -270,6 +275,7 @@ class MainWindow(QMainWindow):
         self.undo_button.clicked.connect(self.undo_last_score)
         self.delete_button.clicked.connect(self.delete_selected_event)
         self.edit_event_time_button.clicked.connect(self.edit_selected_event_time)
+        self.open_log_folder_button.clicked.connect(self.open_log_folder)
         self.exit_button.clicked.connect(self.close)
         self.new_game_button.clicked.connect(self.new_game)
         self.save_button.clicked.connect(self.save_game)
@@ -413,6 +419,10 @@ class MainWindow(QMainWindow):
         summary_layout.addWidget(self.set_card_box)
         summary_layout.addWidget(self.description_box)
         right_layout.addLayout(summary_layout)
+        break_layout = QHBoxLayout()
+        break_layout.addWidget(self.trim_breaks_box)
+        break_layout.addWidget(self.break_cards_box)
+        right_layout.addLayout(break_layout)
 
         # Create a horizontal layout for video generation controls.
         video_generation_layout = QHBoxLayout()
@@ -429,6 +439,7 @@ class MainWindow(QMainWindow):
         right_layout.addWidget(self.video_elapsed_label)
 
         # Exit button
+        right_layout.addWidget(self.open_log_folder_button)
         right_layout.addWidget(self.exit_button)
 
         main_layout.addLayout(left_layout, 4)
@@ -521,6 +532,7 @@ class MainWindow(QMainWindow):
 
     def reset_game_state(self):
         self.game_data.events.clear()
+        self.game_data.breaks = []
         self.added_event_history.clear()
         self.event_list.clear()
 
@@ -869,7 +881,7 @@ class MainWindow(QMainWindow):
             self.video_status_label.setText("Status: Ready")
 
         # Update GameData first.
-        self.game_data.video_file = saved_data["video_file"]
+        self.game_data.video_file = resolve_video_file(file_path, saved_data["video_file"])
 
         self.game_data.team_a_name = saved_data["team_a_name"]
         self.game_data.team_b_name = saved_data["team_b_name"]
@@ -885,6 +897,7 @@ class MainWindow(QMainWindow):
         self.game_data.starting_score_b = saved_data["starting_score_b"]
 
         self.game_data.events = saved_data["events"]
+        self.game_data.breaks = saved_data.get("breaks", [])
 
         # Update the UI from GameData.
         self.video_file_label.setText(
@@ -963,6 +976,7 @@ class MainWindow(QMainWindow):
         if self.batch_video_dialog is None:
             self.batch_video_dialog = BatchVideoDialog(self)
             self.batch_video_dialog.running_changed.connect(self.batch_running_changed)
+        self.batch_video_dialog.copy_export_options()
         self.batch_video_dialog.show()
         self.batch_video_dialog.raise_()
         self.batch_video_dialog.activateWindow()
@@ -1039,6 +1053,8 @@ class MainWindow(QMainWindow):
             bitrate_mbps=self.export_bitrate_mbps(),
             include_set_card=self.set_card_box.isChecked(),
             write_description=self.description_box.isChecked(),
+            trim_breaks=self.trim_breaks_box.isChecked(),
+            show_break_cards=self.break_cards_box.isChecked(),
         )
 
         # Show an error if video generation could not be started.
@@ -1213,6 +1229,16 @@ class MainWindow(QMainWindow):
                 f"{error_details or 'FFmpeg could not generate the video.'}\n\n"
                 f"Elapsed time: {elapsed_text}"
             )
+
+    def open_log_folder(self):
+        try:
+            folder = get_log_directory()
+            if QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
+                return
+            detail = f"Windows could not open the log folder at {folder}."
+        except OSError as error:
+            detail = str(error)
+        QMessageBox.warning(self, "Could Not Open Log Folder", detail)
 
     def closeEvent(self, event):
         if (

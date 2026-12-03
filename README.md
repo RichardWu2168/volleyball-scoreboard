@@ -126,12 +126,14 @@ Choose an output path different from the source video. The app writes the new vi
 
 Enable **Include Final Set Card** to append a six-second card with the final set score and a chart of which team led over time. Enable **Write Summary Files** to save a plain-text description and a separate summary JSON beside the MP4. The summary JSON includes the timestamped checkpoints in the lead_chart_text field. Both options are also available in the batch window. Existing summary files are kept, so move them out of the output folder before regenerating them.
 
+**Trim Breaks** optionally removes breaks recorded by Volley Keeper. Breaks under 10 seconds are kept, and three seconds before each recorded restart are preserved. Missing, overlapping, or invalid intervals and cuts containing a scoring event stay in the video and are reported. **Show Break Cards** adds a five-second score and lead chart to each cut made during play. Pre-game cuts have no card. Trimmed exports re-encode the first audio track as stereo AAC. Summary timestamps and the final lead chart follow the edited video.
+
 ### 6. Batch Generate Videos
 
 Use **Batch Generate Videos** to export several saved games unattended. The batch uses the encoder and the quality preset or bitrate target selected in the main window when you start it. The batch window shows the active setting as **Video Quality** or **Target Bitrate**.
 
 1. In the batch window, click **Add JSON Files…**. Use **Ctrl+click** to pick individual files or **Shift+click** to pick a range. Use **Add JSON Files…** again to add files from another folder.
-2. Review the queue. The app uses the source video stored in each JSON file. It resolves relative video paths from the JSON file's folder. Each output has the JSON file's name and an `.mp4` extension. The output folder defaults to the first selected JSON file's folder. Use **Choose Output Folder…** to change it.
+2. Review the queue. The app uses the source video stored in each JSON file. When opening a saved game or running a batch, a filename or relative video path is resolved from the JSON file's folder. Each output has the JSON file's name and an `.mp4` extension. The output folder defaults to the first selected JSON file's folder. Use **Choose Output Folder…** to change it.
 3. Click **Start Batch**. The app exports one video at a time, keeps Windows awake, and records results in the same window. It skips invalid games, missing videos, duplicate output names, and any output path that matches a source video in the batch. Existing outputs are skipped unless you select **Overwrite existing outputs**.
 4. Review the completed, failed, skipped, and cancelled counts and the status of each file. Completed rows show the export time when available. **Cancel Batch** stops the active export and leaves previously completed files in place. After a failure or cancellation, click **Restart Batch** to check the same queue and retry eligible files. Keep **Overwrite existing outputs** unchecked to skip files already completed.
 
@@ -154,6 +156,8 @@ The log file is located at:
 ```
 
 ### How to Find the Log File
+
+Click **Open Log Folder** in the main window to open the folder directly.
 
 1. Press `Win + R` to open the Windows Run dialog.
 2. Enter `%LOCALAPPDATA%\VolleyballScoreboard\logs`.

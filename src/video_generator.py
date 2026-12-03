@@ -1,6 +1,9 @@
 import os
 from pathlib import Path
 
+from break_timeline import BREAK_CARD_SECONDS, edited_time
+from set_summary import SetSummary
+
 
 def describe_export_settings(quality, *, nvidia_codec=None, bitrate_mbps=None):
     if nvidia_codec is None:
@@ -120,18 +123,18 @@ class VideoGenerator:
                 return f"fontfile='{font_path}':"
         return ""
 
-    def append_set_card(self, score_filter, summary):
+    def build_card_filters(self, summary, heading, *, show_chart=True):
         a, b = summary.final_score
         font = self.font_option()
-        teal = "0x60e2ca"
-        blue = "0x9dbbff"
+        our_blue = "0x82aaff"
+        opponent_teal = "0x60e2ca"
         filters = ["drawbox=color=0x102033:t=fill"]
 
         def label(text, y, size, color="white", x="(w-text_w)/2"):
             escaped = self.escape_ffmpeg_text(" ".join(text.splitlines()))
             filters.append(
                 f"drawtext=text='{escaped}':expansion=none:{font}"
-                f"fontcolor={color}:fontsize='min(h*{size},w*{size}/2)':x={x}:y=h*{y}"
+                f"fontcolor={color}:fontsize='min(h*{size},w*{size}/2)':x='{x}':y=h*{y}"
             )
 
         def line(x, y, width, height, color):
@@ -140,13 +143,24 @@ class VideoGenerator:
                 f"w='max(2,iw*{width:.7f})':h='max(2,ih*{height:.7f})':color={color}:t=fill"
             )
 
-        label(f"FINAL  /  SET {summary.number}", .08, .055)
+        label(heading, .08, .055)
         label(f"{summary.team_a[:22]}  {a}  -  {b}  {summary.team_b[:22]}", .19, .075)
-        label(f"{summary.team_a[:32]} leads", .35, .04, teal)
-        label(f"{summary.team_b[:32]} leads", .76, .04, blue)
-        line(.12, .58, .76, .003, "0x7690aa")
+        if not show_chart:
+            return ",".join(filters)
 
-        largest = max(1, *(abs(a - b) for _, (a, b) in summary.scores))
+        label(f"{summary.team_a[:32]} leads", .33, .04, our_blue)
+        label(f"{summary.team_b[:32]} leads", .80, .04, opponent_teal)
+        plot_left, plot_width, zero = .12, .70, .58
+        line(plot_left, zero, plot_width, .003, "0x7690aa")
+
+        leads = [(time, a - b) for time, (a, b) in summary.scores]
+        largest = max(1, max(abs(diff) for _, diff in leads))
+
+        def chart_y(diff):
+            return zero - .13 * diff / largest
+
+        def lead_color(diff):
+            return our_blue if diff > 0 else opponent_teal if diff < 0 else "white"
         for index, (time, (left, right)) in enumerate(summary.scores):
             end = (
                 summary.scores[index + 1][0]
@@ -154,20 +168,40 @@ class VideoGenerator:
                 else summary.duration_ms
             )
             diff = left - right
-            x = .12 + .76 * time / summary.duration_ms
-            y = .58 - .145 * diff / largest
-            width = .76 * (end - time) / summary.duration_ms
-            color = teal if diff > 0 else blue if diff < 0 else "white"
+            x = plot_left + plot_width * time / summary.duration_ms
+            y = chart_y(diff)
+            width = plot_width * (end - time) / summary.duration_ms
+            color = lead_color(diff)
             line(x, y, width, .005, color)
             if index:
                 old_left, old_right = summary.scores[index - 1][1]
-                old_y = .58 - .145 * (old_left - old_right) / largest
+                old_y = chart_y(old_left - old_right)
                 line(x, min(y, old_y), .002, abs(y - old_y), color)
 
-        label("0:00", .85, .035, x="w*0.12")
-        label(summary.format_time(summary.duration_ms), .85, .035, x="w*0.88-text_w")
+        final_diff = leads[-1][1]
+        peaks = (
+            (max(leads, key=lambda entry: entry[1]), 1, -.045),
+            (min(leads, key=lambda entry: entry[1]), -1, .014),
+        )
+        for (time, diff), sign, offset in peaks:
+            if diff * sign > 0 and diff != final_diff:
+                x = plot_left + plot_width * time / summary.duration_ms
+                label(f"{diff:+d}", chart_y(diff) + offset, .037, lead_color(diff),
+                      x=f"max(w*0.08,min(w*0.81-text_w,w*{x:.7f}-text_w/2))")
+
+        endpoint = plot_left + plot_width
+        end_y = chart_y(final_diff)
+        line(endpoint - .004, end_y - .007, .008, .014, lead_color(final_diff))
+        label(f"{final_diff:+d}" if final_diff else "0", end_y - .018, .045,
+              lead_color(final_diff), x=f"w*{endpoint + .018:.3f}")
+
+        label("0:00", .89, .035, x="w*0.12")
+        label(summary.format_time(summary.duration_ms), .89, .035, x=f"w*{endpoint:.2f}-text_w")
+        return ",".join(filters)
+
+    def append_set_card(self, score_filter, summary):
         # Render the card once and repeat that frame after the scored footage.
-        card = ",".join(filters)
+        card = self.build_card_filters(summary, f"FINAL  /  SET {summary.number}")
         return (
             "[0:v:0]split[match][still];"
             f"[match]{score_filter},setpts=PTS-STARTPTS[scored];"
@@ -175,6 +209,70 @@ class VideoGenerator:
             f"tpad=stop_mode=clone:stop_duration={SET_CARD_SECONDS}[card];"
             "[scored][card]concat=n=2:v=1:a=0"
         )
+
+    def build_trim_filter(self, score_filter, timeline, edited_scores, duration_ms,
+                          cuts, final_summary, *, has_audio):
+        # Build the segments in output order. The overlay is generated on source time.
+        segments = []
+        cursor = 0
+        for cut in cuts:
+            if cut.start_ms > cursor:
+                segments.append((cursor, cut.start_ms, None))
+            if cut.card:
+                original = [period for period in timeline if period["start_time"] <= cut.start_ms]
+                adjusted = edited_scores[:len(original)]
+                # The card's plot ends at the cut position on the edited timeline.
+                at = max(1, edited_time(cut.start_ms, cuts))
+                summary = SetSummary.from_timeline(self.game_data, adjusted, at)
+                chart = len(original) > 1
+                card = self.build_card_filters(summary, cut.label, show_chart=chart)
+                segments.append((None, BREAK_CARD_SECONDS * 1000, card))
+            cursor = cut.end_ms
+        segments.append((cursor, duration_ms, None))
+        if final_summary is not None:
+            card = self.build_card_filters(final_summary, f"FINAL  /  SET {final_summary.number}")
+            segments.append((None, SET_CARD_SECONDS * 1000, card))
+
+        filters = ["[0:V:0]setpts=PTS-STARTPTS,split[source][card_source]"] if any(
+            card is not None for _, _, card in segments
+        ) else ["[0:V:0]setpts=PTS-STARTPTS[source]"]
+        match_inputs = [f"source{index}" for index, (_, _, card) in enumerate(segments) if card is None]
+        card_inputs = [f"card{index}" for index, (_, _, card) in enumerate(segments) if card is not None]
+        filters.append(self.split_segments(f"[source]{score_filter}", match_inputs, "split"))
+        if card_inputs:
+            filters.append(self.split_segments("[card_source]trim=end_frame=1", card_inputs, "split"))
+        if has_audio:
+            audio_inputs = [name.replace("source", "audio") for name in match_inputs]
+            audio = "[0:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo"
+            filters.append(self.split_segments(audio, audio_inputs, "asplit"))
+
+        outputs = []
+        for index, (start, end, card) in enumerate(segments):
+            if card is None:
+                # Let the last source segment run to EOF rather than trusting rounded probe duration.
+                trim = f"start={start / 1000:.3f}"
+                if end != duration_ms:
+                    trim += f":end={end / 1000:.3f}"
+                filters.append(f"[source{index}]trim={trim},setpts=PTS-STARTPTS[v{index}]")
+                if has_audio:
+                    filters.append(f"[audio{index}]atrim={trim},asetpts=PTS-STARTPTS[a{index}]")
+            else:
+                length = end / 1000
+                filters.append(
+                    f"[card{index}]setpts=PTS-STARTPTS,{card},"
+                    f"tpad=stop_mode=clone:stop_duration={length},trim=duration={length}[v{index}]"
+                )
+                if has_audio:
+                    filters.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={length}[a{index}]")
+            outputs.append(f"[v{index}]" + (f"[a{index}]" if has_audio else ""))
+        filters.append("".join(outputs) + f"concat=n={len(segments)}:v=1:a={int(has_audio)}[video]"
+                       + ("[audio]" if has_audio else ""))
+        return ";".join(filters)
+
+    @staticmethod
+    def split_segments(source, labels, operation):
+        split = f",{operation}={len(labels)}" if len(labels) > 1 else ""
+        return source + split + "".join(f"[{label}]" for label in labels)
 
     def build_ffmpeg_command(
         self,
@@ -185,6 +283,8 @@ class VideoGenerator:
         nvidia_codec=None,
         bitrate_mbps=None,
         include_set_card=False,
+        trim_active=False,
+        has_audio=False,
     ):
         if nvidia_codec:
             # Leave decoded frames in system memory for the drawtext filter.
@@ -205,21 +305,26 @@ class VideoGenerator:
         settings = describe_export_settings(
             video_quality, nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps
         )
+        if trim_active:
+            audio_args = ["-map", "[video]"]
+            if has_audio:
+                audio_args.extend(["-map", "[audio]", "-c:a", "aac", "-b:a", "192k"])
+        else:
+            audio_args = ["-c:a", "copy"]
         return [
             "-nostdin",
             "-y",
             *decoder_args,
             "-i",
             self.game_data.video_file,
-            "-/filter_complex" if include_set_card else "-/filter:v",
+            "-/filter_complex" if include_set_card or trim_active else "-/filter:v",
             str(filter_file),
             "-pix_fmt",
             "yuv420p",
             *encoder_args,
             "-metadata",
             f"comment=Volleyball Scoreboard export: {settings}",
-            "-c:a",
-            "copy",
+            *audio_args,
             "-progress",
             "pipe:1",
             "-nostats",
