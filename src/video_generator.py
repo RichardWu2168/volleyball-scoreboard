@@ -5,13 +5,12 @@ from break_timeline import BREAK_CARD_SECONDS, edited_time
 from set_summary import SetSummary
 
 
-def describe_export_settings(quality, *, nvidia_codec=None, bitrate_mbps=None):
+def describe_export_settings(quality, *, nvidia_codec=None):
     if nvidia_codec is None:
         return f"CPU H.264 (libx264), CRF {quality}"
 
     codec = "H.265" if nvidia_codec == "hevc" else "H.264"
-    rate = f"CQ {quality}" if bitrate_mbps is None else f"target bitrate {bitrate_mbps} Mbps"
-    return f"NVIDIA {codec} ({nvidia_codec}_nvenc), {rate}"
+    return f"NVIDIA {codec} ({nvidia_codec}_nvenc), CQ {quality}"
 
 
 SET_CARD_SECONDS = 6
@@ -281,7 +280,6 @@ class VideoGenerator:
         video_quality,
         *,
         nvidia_codec=None,
-        bitrate_mbps=None,
         include_set_card=False,
         trim_active=False,
         has_audio=False,
@@ -290,10 +288,7 @@ class VideoGenerator:
             # Leave decoded frames in system memory for the drawtext filter.
             decoder_args = ["-hwaccel", "cuda"]
             encoder_args = ["-c:v", f"{nvidia_codec}_nvenc", "-preset", "p4", "-rc", "vbr"]
-            if bitrate_mbps is None:
-                encoder_args.extend(["-cq", str(video_quality), "-b:v", "0"])
-            else:
-                encoder_args.extend(["-b:v", f"{bitrate_mbps}M"])
+            encoder_args.extend(["-cq", str(video_quality), "-b:v", "0"])
             if nvidia_codec == "hevc":
                 encoder_args.extend(["-tag:v", "hvc1"])
         else:
@@ -302,9 +297,7 @@ class VideoGenerator:
                 "-c:v", "libx264", "-preset", "medium", "-crf", str(video_quality),
             ]
 
-        settings = describe_export_settings(
-            video_quality, nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps
-        )
+        settings = describe_export_settings(video_quality, nvidia_codec=nvidia_codec)
         if trim_active:
             audio_args = ["-map", "[video]"]
             if has_audio:

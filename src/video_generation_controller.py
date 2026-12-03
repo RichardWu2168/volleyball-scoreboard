@@ -35,7 +35,7 @@ class VideoGenerationController:
         self.generation_cancelled = False
 
     def start(
-        self, output_file, quality, *, nvidia_codec=None, bitrate_mbps=None,
+        self, output_file, quality, *, nvidia_codec=None,
         include_set_card=False, write_description=False,
         trim_breaks=False, show_break_cards=False,
     ):
@@ -43,7 +43,7 @@ class VideoGenerationController:
             "Starting video generation. Output: %s, encoder: %s, quality: %s",
             output_file,
             f"{nvidia_codec}_nvenc" if nvidia_codec else "libx264",
-            f"{bitrate_mbps} Mbps target" if bitrate_mbps is not None else quality,
+            quality,
         )
         if self.ffmpeg_controller.is_running():
             return False, "FFmpeg is already running."
@@ -66,7 +66,7 @@ class VideoGenerationController:
             self.export = VideoExport(output_file)
             command = self.export.prepare(
                 self.video_generator, duration_ms, quality,
-                nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps,
+                nvidia_codec=nvidia_codec,
                 include_set_card=include_set_card, write_description=write_description,
                 trim_breaks=trim_breaks, show_break_cards=show_break_cards,
                 has_audio=self.media_player.hasAudio() if trim_breaks else False,

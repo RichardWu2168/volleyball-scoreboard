@@ -27,7 +27,7 @@ class VideoExport:
         self.duration_seconds = 0
 
     def prepare(
-        self, generator, duration_ms, quality, *, nvidia_codec=None, bitrate_mbps=None,
+        self, generator, duration_ms, quality, *, nvidia_codec=None,
         include_set_card=False, write_description=False, trim_breaks=False,
         show_break_cards=False, has_audio=False,
     ):
@@ -53,13 +53,11 @@ class VideoExport:
             score_filter = generator.append_set_card(score_filter, summary)
         self.description_summary = summary if write_description else None
         self.filter_file.write_text(score_filter, encoding="utf-8")
-        settings = describe_export_settings(
-            quality, nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps
-        )
+        settings = describe_export_settings(quality, nvidia_codec=nvidia_codec)
         logger.info("Export settings for %s: %s", self.destination, settings)
         return generator.build_ffmpeg_command(
             str(self.video_file), self.filter_file, quality,
-            nvidia_codec=nvidia_codec, bitrate_mbps=bitrate_mbps,
+            nvidia_codec=nvidia_codec,
             include_set_card=include_set_card, trim_active=bool(cuts), has_audio=has_audio,
         )
 

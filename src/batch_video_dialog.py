@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QTimer, Qt, Signal
+from PySide6.QtCore import QProcess, QTimer, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 
 from ffmpeg_controller import FFmpegController
 from game import GameData
+from export_options import create_export_selectors
 from project import load_game_file, resolve_video_file
 from video_export import VideoExport
 from video_generator import VideoGenerator
@@ -68,7 +69,6 @@ class BatchVideoDialog(QDialog):
         self.export = None
         self.quality = None
         self.nvidia_codec = None
-        self.bitrate_mbps = None
         self.allow_overwrite = False
         self.duration_seconds = 0
         self.probe_timed_out = False
@@ -98,8 +98,7 @@ class BatchVideoDialog(QDialog):
         self.break_cards_box = QCheckBox("Show Break Cards")
         self.folder_label = QLabel("Output folder: select a JSON file to begin")
         self.folder_label.setWordWrap(True)
-        self.quality_label = QLabel()
-        self.encoder_label = QLabel()
+        self.video_encoder_combo, self.video_quality_combo = create_export_selectors()
 
         self.table = QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["JSON file", "Source video", "Output video", "Status"])
@@ -127,8 +126,18 @@ class BatchVideoDialog(QDialog):
             selection.setColumnStretch(column, 1)
         selection.addWidget(self.overwrite_box, 0, 3)
         selection.addWidget(self.folder_label, 1, 0, 1, 2)
-        selection.addWidget(self.encoder_label, 1, 2, alignment=Qt.AlignmentFlag.AlignTop)
-        selection.addWidget(self.quality_label, 1, 3, alignment=Qt.AlignmentFlag.AlignTop)
+        encoder_layout = QHBoxLayout()
+        encoder_label = QLabel("Export Encoder:")
+        encoder_label.setBuddy(self.video_encoder_combo)
+        encoder_layout.addWidget(encoder_label)
+        encoder_layout.addWidget(self.video_encoder_combo)
+        selection.addLayout(encoder_layout, 1, 2)
+        quality_layout = QHBoxLayout()
+        quality_label = QLabel("Video Quality:")
+        quality_label.setBuddy(self.video_quality_combo)
+        quality_layout.addWidget(quality_label)
+        quality_layout.addWidget(self.video_quality_combo)
+        selection.addLayout(quality_layout, 1, 3)
         selection.addWidget(self.set_card_box, 2, 0)
         selection.addWidget(self.description_box, 2, 1)
         selection.addWidget(self.trim_breaks_box, 2, 2)
@@ -153,23 +162,7 @@ class BatchVideoDialog(QDialog):
         self.start_button.clicked.connect(self.start_batch)
         self.cancel_button.clicked.connect(self.cancel_batch)
         self.close_button.clicked.connect(self.reject)
-        self.parent().video_quality_combo.currentTextChanged.connect(self.update_export_labels)
-        self.parent().video_encoder_combo.currentTextChanged.connect(self.update_export_labels)
-        self.parent().target_bitrate_box.toggled.connect(self.update_export_labels)
-        self.parent().target_bitrate_spin.valueChanged.connect(self.update_export_labels)
-        self.update_export_labels()
         self.preview()
-
-    def update_export_labels(self):
-        if not self.running:
-            bitrate_mbps = self.parent().export_bitrate_mbps()
-            if bitrate_mbps is None:
-                quality_name = self.parent().video_quality_combo.currentText()
-                self.quality_label.setText(f"Video Quality: {quality_name}")
-            else:
-                self.quality_label.setText(f"Target Bitrate: {bitrate_mbps} Mbps")
-            encoder_name = self.parent().video_encoder_combo.currentText()
-            self.encoder_label.setText(f"Export Encoder: {encoder_name}")
 
     def add_projects(self):
         paths, _ = QFileDialog.getOpenFileNames(
@@ -285,6 +278,8 @@ class BatchVideoDialog(QDialog):
         if self.running:
             return
         main_window = self.parent()
+        self.video_encoder_combo.setCurrentIndex(main_window.video_encoder_combo.currentIndex())
+        self.video_quality_combo.setCurrentIndex(main_window.video_quality_combo.currentIndex())
         self.set_card_box.setChecked(main_window.set_card_box.isChecked())
         self.description_box.setChecked(main_window.description_box.isChecked())
         self.break_cards_box.setChecked(main_window.break_cards_box.isChecked())
@@ -297,9 +292,12 @@ class BatchVideoDialog(QDialog):
 
     def update_controls(self):
         for widget in (self.add_button, self.remove_button, self.folder_button, self.overwrite_box,
-                       self.set_card_box, self.description_box, self.trim_breaks_box, self.close_button):
+                       self.set_card_box, self.description_box, self.trim_breaks_box, self.close_button,
+                       self.video_encoder_combo, self.video_quality_combo):
             widget.setEnabled(not self.running)
-        self.break_cards_box.setEnabled(not self.running and self.trim_breaks_box.isChecked())
+        trimming = self.trim_breaks_box.isChecked()
+        self.break_cards_box.setVisible(trimming)
+        self.break_cards_box.setEnabled(not self.running and trimming)
         can_start = any(job.status in ("Ready", "Failed", "Cancelled") for job in self.jobs)
         self.start_button.setEnabled(not self.running and can_start)
         self.cancel_button.setEnabled(self.running and not self.cancelled)
@@ -321,15 +319,13 @@ class BatchVideoDialog(QDialog):
         if self.ffprobe_program is None:
             logger.info("FFprobe is unavailable. Batch video inspection will use FFmpeg.")
 
-        self.quality = self.parent().video_quality_combo.currentData()
-        self.nvidia_codec = self.parent().video_encoder_combo.currentData()
-        self.bitrate_mbps = self.parent().export_bitrate_mbps()
-        self.update_export_labels()
+        self.quality = self.video_quality_combo.currentData()
+        self.nvidia_codec = self.video_encoder_combo.currentData()
         self.allow_overwrite = self.overwrite_box.isChecked()
         self.include_set_card = self.set_card_box.isChecked()
         self.write_description = self.description_box.isChecked()
         self.trim_breaks = self.trim_breaks_box.isChecked()
-        self.show_break_cards = self.break_cards_box.isChecked()
+        self.show_break_cards = self.trim_breaks and self.break_cards_box.isChecked()
         self.pending = iter(pending)
         self.running = True
         self.cancelled = False
@@ -449,7 +445,7 @@ class BatchVideoDialog(QDialog):
             self.export = VideoExport(job.output)
             command = self.export.prepare(
                 VideoGenerator(job.game), round(duration * 1000), self.quality,
-                nvidia_codec=self.nvidia_codec, bitrate_mbps=self.bitrate_mbps,
+                nvidia_codec=self.nvidia_codec,
                 include_set_card=self.include_set_card, write_description=self.write_description,
                 trim_breaks=self.trim_breaks, show_break_cards=self.show_break_cards,
                 has_audio=has_audio,
@@ -530,7 +526,6 @@ class BatchVideoDialog(QDialog):
         self.progress.reset()
         self.ffmpeg.restore_system_sleep()
         self.running = False
-        self.update_export_labels()
         self.running_changed.emit(False)
         self.update_controls()
 

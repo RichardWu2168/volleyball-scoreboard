@@ -10,7 +10,6 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QCheckBox,
     QApplication,
-    QComboBox,
     QFileDialog,
     QGridLayout,
     QHBoxLayout,
@@ -28,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from app_logging import get_log_directory, setup_logging
+from export_options import create_export_selectors
 from batch_video_dialog import BatchVideoDialog
 from ffmpeg_controller import FFmpegController
 from game import GameData
@@ -187,36 +187,13 @@ class MainWindow(QMainWindow):
         self.video_status_label = QLabel("Status: Ready")
 
         # Video quality selection
-        self.video_encoder_combo = QComboBox()
-        self.video_encoder_combo.addItem("CPU", None)
-        self.video_encoder_combo.addItem("NVIDIA GPU (H.264)", "h264")
-        self.video_encoder_combo.addItem("NVIDIA GPU (H.265)", "hevc")
-        self.video_encoder_combo.setCurrentIndex(self.video_encoder_combo.findData("hevc"))
-        self.video_encoder_combo.setToolTip(
-            "NVIDIA GPU requires a compatible driver and FFmpeg build. "
-            "GPU exports can have different file sizes at the same quality level."
-        )
-        self.video_quality_combo = QComboBox()
-        self.video_quality_combo.addItem("Highest Quality (CRF 15)", 15)
-        self.video_quality_combo.addItem("High Quality (CRF 18)", 18)
-        self.video_quality_combo.addItem("Balanced (CRF 23)", 23)
-        self.video_quality_combo.addItem("Smaller File (CRF 28)", 28)
-
-        self.video_quality_combo.setCurrentIndex(self.video_quality_combo.findData(18))
+        self.video_encoder_combo, self.video_quality_combo = create_export_selectors()
         self.set_card_box = QCheckBox("Include Final Set Card")
         self.description_box = QCheckBox("Write Summary Files")
         self.trim_breaks_box = QCheckBox("Trim Breaks")
         self.break_cards_box = QCheckBox("Show Break Cards")
-        self.break_cards_box.setEnabled(False)
-        self.trim_breaks_box.toggled.connect(self.break_cards_box.setEnabled)
-        self.target_bitrate_box = QCheckBox("Target Bitrate")
-        self.target_bitrate_box.setToolTip("Use an average video bitrate target instead of CQ.")
-        self.target_bitrate_spin = QSpinBox()
-        self.target_bitrate_spin.setRange(1, 200)
-        self.target_bitrate_spin.setSuffix(" Mbps")
-        self.video_encoder_combo.currentIndexChanged.connect(self.update_video_quality_options)
-        self.target_bitrate_box.toggled.connect(self.update_video_rate_controls)
-        self.update_video_quality_options()
+        self.break_cards_box.hide()
+        self.trim_breaks_box.toggled.connect(self.break_cards_box.setVisible)
 
         # Create the FFmpeg controller.
         self.ffmpeg_controller = FFmpegController()
@@ -411,10 +388,6 @@ class MainWindow(QMainWindow):
 
         right_layout.addLayout(quality_layout)
 
-        bitrate_layout = QHBoxLayout()
-        bitrate_layout.addWidget(self.target_bitrate_box, 1)
-        bitrate_layout.addWidget(self.target_bitrate_spin, 2)
-        right_layout.addLayout(bitrate_layout)
         summary_layout = QHBoxLayout()
         summary_layout.addWidget(self.set_card_box)
         summary_layout.addWidget(self.description_box)
@@ -431,14 +404,13 @@ class MainWindow(QMainWindow):
 
         # Add the controls to the right layout.
         right_layout.addLayout(video_generation_layout)
-        right_layout.addWidget(self.batch_video_button)
 
         # Video generation progress
         right_layout.addWidget(self.video_status_label)
         right_layout.addWidget(self.video_progress_bar)
         right_layout.addWidget(self.video_elapsed_label)
 
-        # Exit button
+        right_layout.addWidget(self.batch_video_button)
         right_layout.addWidget(self.open_log_folder_button)
         right_layout.addWidget(self.exit_button)
 
@@ -948,30 +920,6 @@ class MainWindow(QMainWindow):
                 f"{self.game_data.video_file}"
             )
 
-    def update_video_quality_options(self):
-        nvidia_codec = self.video_encoder_combo.currentData()
-        quality_control = "CQ" if nvidia_codec else "CRF"
-        for index in range(self.video_quality_combo.count()):
-            label = self.video_quality_combo.itemText(index).split(" (", 1)[0]
-            value = self.video_quality_combo.itemData(index)
-            self.video_quality_combo.setItemText(index, f"{label} ({quality_control} {value})")
-        if nvidia_codec:
-            self.target_bitrate_spin.setValue(40 if nvidia_codec == "hevc" else 55)
-        self.update_video_rate_controls()
-
-    def update_video_rate_controls(self):
-        nvidia_enabled = self.video_encoder_combo.currentData() is not None
-        self.target_bitrate_box.setVisible(nvidia_enabled)
-        self.target_bitrate_spin.setVisible(nvidia_enabled)
-        use_bitrate = self.export_bitrate_mbps() is not None
-        self.target_bitrate_spin.setEnabled(use_bitrate)
-        self.video_quality_combo.setEnabled(not use_bitrate)
-
-    def export_bitrate_mbps(self):
-        if self.video_encoder_combo.currentData() and self.target_bitrate_box.isChecked():
-            return self.target_bitrate_spin.value()
-        return None
-
     def open_batch_video_dialog(self):
         if self.batch_video_dialog is None:
             self.batch_video_dialog = BatchVideoDialog(self)
@@ -1050,11 +998,10 @@ class MainWindow(QMainWindow):
             output_file,
             self.video_quality_combo.currentData(),
             nvidia_codec=self.video_encoder_combo.currentData(),
-            bitrate_mbps=self.export_bitrate_mbps(),
             include_set_card=self.set_card_box.isChecked(),
             write_description=self.description_box.isChecked(),
             trim_breaks=self.trim_breaks_box.isChecked(),
-            show_break_cards=self.break_cards_box.isChecked(),
+            show_break_cards=self.trim_breaks_box.isChecked() and self.break_cards_box.isChecked(),
         )
 
         # Show an error if video generation could not be started.

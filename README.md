@@ -120,17 +120,17 @@ For example:
 
 The scoreboard displays both team names and their current scores. FFmpeg renders the overlay onto the video and copies the audio track it selects without re-encoding. If that audio codec is incompatible with MP4, generation fails.
 
-Select **Export Encoder** and **Video Quality** before generation. The default is **NVIDIA GPU (H.265)** with **High Quality (CQ 18)**. **CPU** uses x264 with CRF. **NVIDIA GPU (H.264)** and **NVIDIA GPU (H.265)** use CUDA decoding on supported inputs and NVENC encoding. Both use CQ by default. Select **Target Bitrate** to use an average video bitrate instead of CQ. The starting targets are 55 Mbps for H.264 and 40 Mbps for H.265. Actual file size also depends on duration and audio bitrate. The scoreboard overlay still runs on the CPU. NVIDIA mode requires a compatible GPU, driver, and FFmpeg build. If a source or system cannot use NVIDIA mode, select CPU and retry. CQ and CRF use different quality controls, and GPU output may be substantially larger. The application also displays generation progress and elapsed time and allows the user to cancel an ongoing operation.
+Select **Export Encoder** and **Video Quality** before generation. The default is **NVIDIA GPU (H.265)** with **High Quality (CQ 18)**. **CPU** uses x264 with CRF. **NVIDIA GPU (H.264)** and **NVIDIA GPU (H.265)** use CUDA decoding on supported inputs and NVENC encoding. Both use CQ and let the encoder vary the bitrate. File size depends on the footage, duration, and selected quality. The scoreboard overlay still runs on the CPU. NVIDIA mode requires a compatible GPU, driver, and FFmpeg build. If a source or system cannot use NVIDIA mode, select CPU and retry. CQ and CRF use different quality controls, and GPU output may be substantially larger. The application also displays generation progress and elapsed time and allows the user to cancel an ongoing operation.
 
 Choose an output path different from the source video. The app writes the new video to the chosen path after generation succeeds. Cancelling an export preserves any existing file at the destination.
 
 Enable **Include Final Set Card** to append a six-second card with the final set score and a chart of which team led over time. Enable **Write Summary Files** to save a plain-text description and a separate summary JSON beside the MP4. The summary JSON includes the timestamped checkpoints in the lead_chart_text field. Both options are also available in the batch window. Existing summary files are kept, so move them out of the output folder before regenerating them.
 
-**Trim Breaks** optionally removes breaks recorded by Volley Keeper. Breaks under 10 seconds are kept, and three seconds before each recorded restart are preserved. Missing, overlapping, or invalid intervals and cuts containing a scoring event stay in the video and are reported. **Show Break Cards** adds a five-second score and lead chart to each cut made during play. Pre-game cuts have no card. Trimmed exports re-encode the first audio track as stereo AAC. Summary timestamps and the final lead chart follow the edited video.
+**Trim Breaks** optionally removes breaks recorded by Volley Keeper. Breaks under 10 seconds are kept, and three seconds before each recorded restart are preserved. Missing, overlapping, or invalid intervals and cuts containing a scoring event stay in the video and are reported. When **Trim Breaks** is on, **Show Break Cards** adds a five-second score and lead chart to each cut made during play. Pre-game cuts have no card. Trimmed exports re-encode the first audio track as stereo AAC. Summary timestamps and the final lead chart follow the edited video.
 
 ### 6. Batch Generate Videos
 
-Use **Batch Generate Videos** to export several saved games unattended. The batch uses the encoder and the quality preset or bitrate target selected in the main window when you start it. The batch window shows the active setting as **Video Quality** or **Target Bitrate**.
+Use **Batch Generate Videos** to export several saved games unattended. The batch window starts with the main window's encoder, quality, and four export options. You can adjust them before starting a batch. They stay fixed until the batch finishes.
 
 1. In the batch window, click **Add JSON Files…**. Use **Ctrl+click** to pick individual files or **Shift+click** to pick a range. Use **Add JSON Files…** again to add files from another folder.
 2. Review the queue. The app uses the source video stored in each JSON file. When opening a saved game or running a batch, a filename or relative video path is resolved from the JSON file's folder. Each output has the JSON file's name and an `.mp4` extension. The output folder defaults to the first selected JSON file's folder. Use **Choose Output Folder…** to change it.
@@ -141,7 +141,7 @@ Batch export requires `ffmpeg.exe` on `PATH`. It can also use `ffprobe.exe` to r
 
 ## Troubleshooting and Logs
 
-Single and batch exports record the destination, encoder, and selected CQ, CRF, or bitrate target in the application log. The finished MP4 also stores the encoder and rate setting in its comment metadata. To read that comment, run:
+Single and batch exports record the destination, encoder, and selected CQ or CRF in the application log. The finished MP4 also stores the encoder and rate setting in its comment metadata. To read that comment, run:
 
 ```powershell
 ffprobe -v error -show_entries format_tags=comment -of default=noprint_wrappers=1 "scored-video.mp4"
